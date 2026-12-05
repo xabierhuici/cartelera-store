@@ -1,15 +1,15 @@
-# Actualiza el catálogo una vez al día y guarda el resultado en el repositorio.
+# Actualiza el catálogo cada 6 horas y guarda el resultado en el repositorio.
 name: Actualizar catálogo
 on:
   schedule:
-    - cron: "17 5 * * *"      # todos los días a las 05:17 UTC (06:17 en España en invierno)
+    - cron: "17 */6 * * *"    # cada 6 horas (05:17, 11:17, 17:17 y 23:17 UTC)
   workflow_dispatch: {}        # botón "Run workflow" para lanzarlo a mano
 permissions:
   contents: write
 jobs:
   update:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 50
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
