@@ -16,7 +16,9 @@ await import(path.join(ROOT, "core.js"));
 const { updateCatalog, enrichItem, pool, sleep, ENRICH_VERSION, DAY } = globalThis.CSCore;
 
 const args = process.argv.slice(2);
-const MAX_ENRICH = +(args[args.indexOf("--max") + 1] || 0) || 700;
+const MAX_ENRICH = +(args[args.indexOf("--max") + 1] || 0) || 2000;
+// Tiempo máximo dedicado a completar fichas en cada pasada; lo que falte se hace en la siguiente.
+const BUDGET_MIN = +(args[args.indexOf("--minutos") + 1] || 0) || 30;
 const CC = "es";
 const UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15";
 
@@ -36,14 +38,24 @@ async function req(url, as = "json", tries = 4) {
         headers: { "User-Agent": UA, "Accept-Language": "es-ES,es;q=0.9", "Api-User-Agent": "CarteleraApp/1.0 (uso personal)" } });
       clearTimeout(to);
       if (r.ok) return as === "json" ? await r.json() : await r.text();
-      if (r.status === 404) return null;
+      if ([401, 403, 404, 410].includes(r.status)) return null;     // no reintentar: no va a cambiar
       if (r.status === 429) await sleep((+r.headers.get("retry-after") || 5) * 1000);
     } catch (e) {}
     await sleep(1000 * (k + 1));
   }
   return null;
 }
-const http = { json: u => req(u, "json"), text: u => req(u, "text") };
+// Si las fichas de Apple TV no responden desde el servidor, se dejan de pedir en esta pasada.
+let appleOk = 0, appleFail = 0;
+const http = {
+  json: u => req(u, "json"),
+  text: async u => {
+    if (appleFail >= 15 && appleOk === 0) return null;
+    const t = await req(u, "text", 2);
+    if (t && t.length > 2000) appleOk++; else appleFail++;
+    return t;
+  },
+};
 
 const dataDir = path.join(ROOT, "data");
 await fs.mkdir(dataDir, { recursive: true });
@@ -63,13 +75,16 @@ const todo = Object.values(db.items)
   .sort((a, b) => (b.inChart || 0) - (a.inChart || 0) || (b.release || 0) - (a.release || 0))
   .slice(0, MAX_ENRICH);
 let done = 0, ok = 0;
+const deadline = Date.now() + BUDGET_MIN * 60e3;
 await pool(todo.map(i => async () => {
+  if (Date.now() > deadline) return;
   const ext = await enrichItem(i, { http, cc: CC });
   if (ext.imdb || ext.cast?.length) ok++;
   process.stdout.write(`\rFichas ${++done}/${todo.length} (con datos: ${ok})   `);
   await sleep(250);
-}), 2);
-console.log("");
+}), 4);
+console.log(`\nFichas de Apple TV leídas: ${appleOk}, fallidas: ${appleFail}.`);
+console.log(done < todo.length ? `\nTiempo agotado: ${todo.length - done} fichas quedan para la próxima pasada.` : "");
 
 db.updated = Date.now();
 await fs.writeFile(file, JSON.stringify(db));
