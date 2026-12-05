@@ -1,0 +1,29 @@
+CARTELERA · estrenos y ofertas de la tienda de películas de Apple (España)
+
+ARCHIVOS
+  index.html, app.css, app.js   la app (lo que ves en el móvil)
+  core.js                       lógica de datos, compartida por la app y por el servidor
+  data.js                       catálogo preparado por el servidor (se genera solo; puede no existir)
+  scripts/update.mjs            script de actualización diaria (Node 18+)
+  actualizar.command            doble clic en el Mac para ejecutar el script a mano
+  .github/workflows/actualizar.yml   tarea diaria automática en GitHub
+  manifest.json, sw.js, icon-*.png   para instalarla en la pantalla de inicio
+
+CÓMO FUNCIONA
+  Con data.js (modo servidor): la app usa el catálogo que el servidor actualiza cada día.
+  Incluye historial de precios, llegadas a la tienda, retiradas, reparto según Apple TV,
+  resolución (4K/HD, Dolby Vision, HDR), idiomas, subtítulos y enlaces a IMDb,
+  FilmAffinity y Rotten Tomatoes comprobados contra el reparto.
+
+  Sin data.js (modo navegador): la app consulta la tienda de Apple directamente y guarda
+  el historial en el propio dispositivo. Los actores y enlaces salen de Wikidata; la
+  resolución y los idiomas no están disponibles en este modo.
+
+VERLO EN EL MAC
+  Abre index.html en Safari o Chrome.
+  Para tener ya el catálogo completo: doble clic en actualizar.command (necesita Node.js,
+  https://nodejs.org). La primera vez tarda unos minutos; después, recarga la app.
+
+PUBLICARLA (más adelante)
+  Sube la carpeta a un repositorio de GitHub, activa GitHub Pages y la tarea diaria
+  actualizará data.js todos los días a las 06:17 (hora de España).
