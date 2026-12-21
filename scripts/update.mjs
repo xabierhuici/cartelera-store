@@ -68,6 +68,28 @@ const bar = p => process.stdout.write(`\rCatálogo ${Math.round(p * 100)}%   `);
 const st = await updateCatalog(db, { cc: CC, http, onProgress: bar });
 console.log(`\nCatálogo: ${Object.keys(db.items).length} películas (${st.feedsOk} rankings, ${st.checked}/${st.batches} consultas de precio).`);
 
+// Enlace directo a la app Apple TV: la dirección final (tv.apple.com/...) a la que lleva cada ficha de iTunes.
+// La app la abre con com.apple.tv:// para no pasar por una ventana de Safari. Solo se pide una vez por película.
+{
+  const list = Object.values(db.items).filter(i => i.url && !i.removedAt && i.tvFor !== i.url)
+    .sort((a, b) => (b.inChart || 0) - (a.inChart || 0) || (b.release || 0) - (a.release || 0));
+  const until = Date.now() + 6 * 60e3; let ok = 0, fail = 0;
+  await pool(list.map(i => async () => {
+    if (Date.now() > until || (fail >= 20 && ok === 0)) return;
+    try {
+      const ctl = new AbortController(), to = setTimeout(() => ctl.abort(), 15000);
+      const go = method => fetch(i.url.replace(/\?.*$/, ""), { method, redirect: "follow", signal: ctl.signal, headers: { "User-Agent": UA, "Accept-Language": "es-ES,es;q=0.9" } });
+      let r = await go("HEAD");
+      if (r.status === 405 || r.status === 403) { r = await go("GET"); r.body?.cancel(); }
+      clearTimeout(to);
+      if (/^https:\/\/tv\.apple\.com\//.test(r.url)) { i.tv = r.url.replace(/[?#].*$/, ""); ok++; i.tvFor = i.url; }
+      else if (r.ok) i.tvFor = i.url;          // no lleva a tv.apple.com: no volver a intentarlo
+      else fail++;
+    } catch { fail++; }
+  }), 8);
+  console.log(`Enlaces a la app Apple TV: ${ok} nuevos (${list.length} pendientes, ${fail} fallos).`);
+}
+
 // Fichas por completar: primero las que están en los rankings y las más recientes.
 const now = Date.now();
 const todo = Object.values(db.items)
