@@ -48,7 +48,7 @@ const saveSettings = () => save("cs_settings", settings);
 let db;                              // catálogo
 let W = Object.assign({ids:[], target:{}, seen:{}}, load("cs_watch") || {});     // lista "Vigilo" (siempre local)
 const saveW = () => save("cs_watch", W);
-let tab = "new", busy = false, view = null, dealTab = "barg", cap = null, query = "";
+let tab = "new", busy = false, view = null, period = 30, dealTab = "barg", cap = null, query = "";
 const shown = {};
 
 function openDb(){
@@ -187,6 +187,12 @@ const byGenre = l => settings.genres.length ? l.filter(i => settings.genres.incl
 const inMode = l => l.filter(i => P(i) != null);
 const castOf = i => (i.ext && i.ext.cast) || [];
 
+// Fecha en que la película llegó a la tienda: la primera vez que la vimos (si es un estreno reciente) o su fecha de salida.
+function arrival(i){
+  if (!i.release || i.release > Date.now()) return 0;
+  return i.firstSeen > 0 && Date.now() - i.release < 180 * DAY ? Math.max(i.firstSeen, i.release) : i.release;
+}
+const PERIODS = {7:"7 días", 30:"30 días", 90:"3 meses", 180:"6 meses"};
 function isNew(i){
   const now = Date.now();
   if (!i.release || i.release > now) return false;
@@ -204,14 +210,19 @@ function sections(){
     return [{key:"search", style:"grid", items, title:`Resultados para «${query}»`}];
   }
   if (tab === "new"){
-    const week = list.filter(isNew).sort((a, b) => (b.firstSeen || b.release || 0) - (a.firstSeen || a.release || 0)), w = new Set(week.map(i => i.id));
-    const recent = list.filter(i => !w.has(i.id) && i.release && i.release <= now && now - i.release < 150 * DAY).sort((a, b) => b.release - a.release);
+    const byArr = l => l.map(i => [i, arrival(i)]).filter(x => x[1]).sort((a, b) => b[1] - a[1]);
+    const arrived = byArr(list);
+    let latest = arrived.filter(x => now - x[1] < 3 * DAY).map(x => x[0]), latestTitle = "Recién llegadas";
+    if (!latest.length){ latest = arrived.slice(0, 5).map(x => x[0]); latestTitle = "Últimos estrenos"; }
+    const all = arrived.filter(x => now - x[1] < period * DAY).map(x => x[0]);
+    const month = arrived.filter(x => now - x[1] < 30 * DAY).map(x => x[0]);
     const soon = rent
       ? base.filter(i => i.rent == null && i.hd != null && i.release && i.release <= now && now - i.release < 400 * DAY).sort((a, b) => b.release - a.release)
       : list.filter(i => i.release && i.release > now).sort((a, b) => a.release - b.release);
     return [
-      {key:"week", style:"carousel", title: rent ? "Nuevas para alquilar" : "Nuevas esta semana", items: week},
-      {key:"recent", style:"row", title:"Llegadas recientes", desc:"Estrenos de los últimos cinco meses.", items: recent},
+      {key:"week", style:"carousel", title: latestTitle, items: latest, fallback: latestTitle !== "Recién llegadas"},
+      {key:"recent", style:"row", title:"Estrenos del mes", desc:"Todo lo que ha llegado a la tienda en los últimos 30 días, de lo más nuevo a lo más antiguo.", items: month},
+      {key:"all", style:"hidden", title:"Todos los estrenos", items: all},
       rent ? {key:"soon", style:"row", title:"Aún sin alquiler", desc:"Solo se pueden comprar por ahora; suelen pasar a alquiler unas semanas después.", items: soon, tag: () => ["Solo compra"], buyPrice:true}
            : {key:"soon", style:"row", title:"Próximamente", desc:"En preventa, con fecha de estreno futura.", items: soon, tag: i => [short(i.release)]},
     ];
@@ -361,6 +372,8 @@ function render(){
   if (!SERVER && !db.lastRefresh){ m.innerHTML = h + skeleton(); return; }
   if (alerts.length && (tab === "watch" || tab === "new") && !query && !sec)
     h += `<div class="alert">${icon("bell")}<div class="tx"><b>Novedades en tu lista</b><ul>${alerts.slice(0, 5).map(a => `<li><a href="#" data-id="${esc(a.i.id)}" style="color:inherit">${esc(a.i.name)}</a> ${esc(a.txt)}</li>`).join("")}</ul></div><button class="ok" id="ack">Entendido</button></div>`;
+  if (sec && sec.key === "all") h += `<div class="subtabs">${Object.entries(PERIODS).map(([k, n]) => `<button class="${period == k ? "on" : ""}" data-period="${k}">${n}</button>`).join("")}</div>
+    <p class="gridinfo">${sec.items.length ? `<b style="color:var(--tx)">${sec.items.length}</b> películas · ` : ""}Llegadas a la tienda, de la más nueva a la más antigua.</p>`;
   if (sec){ m.innerHTML = h + (!sec.items.length ? empty(sec.key === "search" ? "No hay ninguna película con ese nombre, director o actor en el catálogo." : "Nada por ahora.") : sec.style === "list" ? `<div class="list">${sec.items.map(row).join("")}</div>` : grid(sec.items.slice(0, shown[sec.key] || 60), sec) + (sec.items.length > (shown[sec.key] || 60) ? `<button class="more" data-more="${sec.key}">Mostrar más</button>` : "")); return; }
   if (query){
     const s = secs[0], lim = shown.search || 60;
@@ -382,17 +395,18 @@ function render(){
   let pre = [];
   for (const s of secs){
     const n = s.items.length;
+    if (s.style === "hidden") continue;
     if (s.style === "carousel"){
       h += `<section style="margin-top:6px">`;
       if (n){
         const items = s.items.slice(0, 30); pre = items;
         h += `<div class="carousel ${n > 1 ? "multi" : ""}" id="car">${items.map(i => hero(i, s.title)).join("")}</div>
-          <div class="cbar"><div class="dots" id="dots">${n > 1 ? items.map((_, k) => `<i class="${k ? "" : "on"}"></i>`).join("") : ""}</div><span class="cnt">${n} ${n === 1 ? "estreno" : "estrenos"} esta semana</span></div>`;
-      } else h += `<div class="shead" style="margin-top:20px"><h2>${esc(s.title)}</h2></div>` + empty("Esta semana todavía no hay estrenos con estos filtros.");
+          <div class="cbar"><div class="dots" id="dots">${n > 1 ? items.map((_, k) => `<i class="${k ? "" : "on"}"></i>`).join("") : ""}</div><span class="cnt">${s.fallback ? "Sin novedades en los últimos 3 días" : `${n} ${n === 1 ? "estreno" : "estrenos"} en los últimos 3 días`}</span></div>`;
+      } else h += `<div class="shead" style="margin-top:20px"><h2>${esc(s.title)}</h2></div>` + empty("No hay estrenos recientes con estos filtros.");
       h += `</section>`; continue;
     }
     if (s.style === "row"){
-      h += `<section><div class="shead"><h2>${esc(s.title)}${n ? `<span class="count">${n}</span>` : ""}</h2>${n ? `<button class="seeall" data-view="${s.key}">Ver todo${icon("chev")}</button>` : ""}</div><p class="sdesc">${esc(s.desc)}</p>`;
+      h += `<section><div class="shead"><h2>${esc(s.title)}${n ? `<span class="count">${n}</span>` : ""}</h2>${n ? `<button class="seeall" data-view="${s.key === "recent" ? "all" : s.key}">Ver todo${icon("chev")}</button>` : ""}</div><p class="sdesc">${esc(s.desc)}</p>`;
       h += n ? `<div class="row">${s.items.slice(0, 24).map(i => card(i, s)).join("")}</div>` : empty("Nada por ahora.");
       h += `</section>`; continue;
     }
@@ -411,7 +425,7 @@ function render(){
 function renderControls(){
   const mb = $("#mode"), on = mb.querySelector(`[data-m="${settings.mode}"]`);
   mb.querySelectorAll("[data-m]").forEach(b => b.classList.toggle("on", b === on));
-  $("#knob").style.width = on.offsetWidth + "px"; $("#knob").style.transform = `translateX(${on.offsetLeft - 3}px)`;
+  mb.dataset.m = settings.mode;   // la posición y el ancho del indicador los pone el CSS
   const g = settings.genres;
   $("#btnFilter").innerHTML = icon("filter") + "Géneros" + (g.length ? `<em>${g.length}</em>` : "");
   $("#btnFilter").classList.toggle("on", g.length > 0);
@@ -594,6 +608,7 @@ $("#main").onclick = e => {
   if (e.target.closest("[data-back]")){ view = null; render(); scrollTo(0, 0); return; }
   const v = e.target.closest("[data-view]"); if (v){ view = v.dataset.view; render(); scrollTo(0, 0); return; }
   const m = e.target.closest("[data-more]"); if (m){ const k = m.dataset.more; shown[k] = (shown[k] || (tab === "deals" ? 36 : 60)) + 48; render(); return; }
+  const pd = e.target.closest("[data-period]"); if (pd){ period = +pd.dataset.period; shown.all = 0; render(); return; }
   const dt = e.target.closest("[data-dt]"); if (dt){ dealTab = dt.dataset.dt; render(); return; }
   const cp = e.target.closest("[data-cap]"); if (cp){ const c = +cp.dataset.cap; cap = cap === c ? null : c; render(); return; }
   const c = e.target.closest("[data-id]"); if (c){ e.preventDefault(); openSheet(c.dataset.id); }
