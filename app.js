@@ -487,8 +487,11 @@ function techSheet(i){
   if (i.mins) rows.push(["Duración", `${Math.floor(i.mins / 60)} h ${i.mins % 60} min`]);
   if (i.rating) rows.push(["Clasificación", i.rating]);
   return `<dl class="tech">${rows.map(([k, v]) => `<div><dt>${k}</dt><dd>${esc(v)}</dd></div>`).join("")}</dl>
-    ${!x.apple && i.url ? `<a class="linkrow" href="${esc(i.url)}" target="_blank" rel="noopener">Resolución e idiomas en Apple TV${icon("ext")}</a>` : ""}`;
+    ${!x.apple && i.url ? `<a class="linkrow" ${tvAttrs(i)}>Resolución e idiomas en Apple TV${icon("ext")}</a>` : ""}`;
 }
+// En iPhone/iPad, abrir la ficha directamente en la app Apple TV (sin pasar por una ventana de Safari que se queda en blanco).
+const IOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+const tvAttrs = i => IOS && i.tv ? `href="${esc("com.apple.tv://" + i.tv.replace(/^https:\/\//, ""))}" data-tvapp="${esc(i.url)}"` : `href="${esc(i.url)}" target="_blank" rel="noopener"`;
 function openSheet(id){
   const i = db.items[id]; if (!i) return;
   const d = drop(i), on = W.ids.includes(id), rent = RENT(), t = tgt(id);
@@ -500,7 +503,7 @@ function openSheet(id){
     ${i.removedAt ? `<div class="warn">Retirada de la tienda. Vista por última vez el ${fmtDate(i.lastSeen)}</div>` : ""}
     <div class="prices"><div class="${rent ? "" : "hl"}"><small>Compra HD</small><b>${money(i.hd)}</b>${d && !rent ? `<s>${money(d.prev)}</s>` : minHist(i) && !rent ? `<s class="minh" style="text-decoration:none">mínimo</s>` : ""}</div>
       <div><small>Compra SD</small><b>${money(i.sd)}</b></div><div class="${rent ? "hl" : ""}"><small>Alquiler</small><b>${i.rent ? money(i.rent) : "—"}</b>${d && rent ? `<s>${money(d.prev)}</s>` : ""}</div></div>
-    <div class="actions">${i.url && !i.removedAt ? `<a class="btn pri" href="${esc(i.url)}" target="_blank" rel="noopener">${icon("ext")}Ver en Apple TV</a>` : ""}
+    <div class="actions">${i.url && !i.removedAt ? `<a class="btn pri" ${tvAttrs(i)}>${icon("ext")}Ver en Apple TV</a>` : ""}
       ${i.trailer ? `<button class="btn sec" id="tbtn">${icon("play")}Tráiler</button>` : ""}
       <button class="btn sec ${on ? "on" : ""}" id="wbtn">${icon("bookmark")}${on ? "Vigilando" : "Vigilar"}</button></div>
     <div id="trailerBox"></div>
@@ -617,7 +620,42 @@ function closeSearch(){ query = ""; $("#search").value = ""; $("#searchbar").cla
 $("#btnSearch").onclick = () => { const sb = $("#searchbar"); if (sb.classList.toggle("on")) $("#search").focus(); else { closeSearch(); render(); } };
 let st; $("#search").oninput = e => { clearTimeout(st); st = setTimeout(() => { query = e.target.value.trim(); shown.search = 60; render(); }, 200); };
 $("#searchCancel").onclick = () => { closeSearch(); render(); };
-$("#sheet").onclick = e => { if (e.target.closest("[data-close]")) hideSheet(); };
+$("#sheet").onclick = e => {
+  if (e.target.closest("[data-close]")) return hideSheet();
+  // Si la app Apple TV no se abre (el iPhone se queda en la web), se usa el enlace normal.
+  const a = e.target.closest("[data-tvapp]");
+  if (a){ const web = a.dataset.tvapp; setTimeout(() => { if (!document.hidden) location.href = web; }, 1500); }
+};
+// Deslizar la hoja hacia abajo para cerrarla (en móvil), como en las apps de iOS.
+(() => {
+  const sh = $("#sheet"), scrim = $("#scrim");
+  let x0 = 0, y0 = 0, t0 = 0, dy = 0, can = false, drag = false;
+  const reset = () => { sh.style.transition = ""; sh.style.transform = ""; scrim.style.opacity = ""; };
+  sh.addEventListener("touchstart", e => {
+    can = innerWidth < 700 && e.touches.length === 1 && sh.scrollTop <= 0 && sh.classList.contains("on");
+    drag = false; dy = 0; x0 = e.touches[0].clientX; y0 = e.touches[0].clientY; t0 = Date.now();
+  }, {passive: true});
+  sh.addEventListener("touchmove", e => {
+    if (!can) return;
+    const d = e.touches[0].clientY - y0, dx = e.touches[0].clientX - x0;
+    if (!drag){
+      if (d < -2 || Math.abs(dx) > Math.abs(d)) { can = false; return; }   // va hacia arriba o de lado: scroll normal
+      if (d < 8) return;
+      drag = true; sh.style.transition = "none"; y0 += 8;
+    }
+    dy = Math.max(0, e.touches[0].clientY - y0);
+    sh.style.transform = `translateY(${dy}px)`;
+    scrim.style.opacity = String(Math.max(0, 1 - dy / sh.offsetHeight));
+    e.preventDefault();
+  }, {passive: false});
+  const end = () => {
+    if (!drag) return; drag = false; can = false;
+    const fast = dy / Math.max(1, Date.now() - t0) > .5;
+    if (dy > Math.min(150, sh.offsetHeight * .3) || (fast && dy > 40)) { sh.style.transition = ""; scrim.style.opacity = ""; sh.style.transform = ""; hideSheet(); }
+    else reset();
+  };
+  sh.addEventListener("touchend", end); sh.addEventListener("touchcancel", end);
+})();
 $("#scrim").onclick = hideSheet;
 addEventListener("keydown", e => { if (e.key === "Escape") hideSheet(); });
 $("#btnFilter").onclick = openFilters; $("#btnSettings").onclick = openSettings;
