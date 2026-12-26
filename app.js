@@ -581,7 +581,7 @@ function openSettings(){
       <p class="foot">En automático, clara de día y oscura de noche: hoy amanece a las ${t(p.rise)} y anochece a las ${t(p.set)}.</p></div>
     <div class="group"><small>Catálogo</small>
       <button class="rowbtn" id="upd"><span>Actualizar ahora</span><small>${ts ? "Última: " + fmtDate(ts, {day:"numeric", month:"short", hour:"2-digit", minute:"2-digit"}) : ""}</small></button>
-      <p class="foot">${SERVER ? `Preparado por el servidor: ${Object.keys(db.items).length.toLocaleString("es-ES")} películas con historial desde el ${fmtDate(db.firstRefresh)}.`
+      <p class="foot">Versión 13 · ${SERVER ? `Preparado por el servidor: ${Object.keys(db.items).length.toLocaleString("es-ES")} películas con historial desde el ${fmtDate(db.firstRefresh)}.`
         : `La app consulta la tienda de Apple directamente y guarda el historial en este dispositivo (${Object.keys(db.items).length.toLocaleString("es-ES")} películas desde el ${fmtDate(db.firstRefresh)}).`}
       Tus películas guardadas se quedan en este dispositivo.</p></div>
     ${SERVER ? "" : `<button class="danger" id="wipe">Borrar historial guardado</button>`}</div>`;
@@ -659,30 +659,37 @@ $("#sheet").onclick = e => {
 $("#scrim").onclick = hideSheet;
 addEventListener("keydown", e => { if (e.key === "Escape") hideSheet(); });
 // Tirar hacia abajo para buscar novedades (en cualquier pestaña), como en las apps de iOS.
+// Devuelve el resultado para enseñarlo: "same" (todo al día), "new" (recarga con datos nuevos) o "error".
 async function pullRefresh(){
-  if (!SERVER){ await refresh(true); return; }
+  if (!SERVER){ await refresh(true); return statusMsg.err ? "error" : "same"; }
   // Con servidor: se mira la fecha de data.js sin descargarlo; si es más nuevo, se recarga la app.
   try{
     const r = await fetch("data.js?t=" + Date.now(), {method: "HEAD", cache: "no-store"});
     const lm = Date.parse(r.headers.get("last-modified") || "");
     // (Pages publica unos minutos después de que el servidor prepare los datos: margen de 15 min)
     if (r.ok && lm && lm > (db.updated || 0) + 15 * 60e3){
-      setStatus("Descargando novedades…"); render();
       await fetch("data.js", {cache: "reload"});
-      try { sessionStorage.setItem("cs_tab", tab); } catch(e){}
-      location.reload(); return new Promise(() => {});
+      try { sessionStorage.setItem("cs_tab", tab); sessionStorage.setItem("cs_pulled", "1"); } catch(e){}
+      return "new";
     }
-    setStatus("Todo al día · comprobado ahora");
-    setTimeout(() => { if (statusMsg.t.startsWith("Todo al día")){ setStatus(""); render(); } }, 4000);
-  }catch(e){ setStatus("Sin conexión. Mostrando lo último guardado.", true); }
-  render(); runNotifications();
+    if (!r.ok) throw new Error(r.status);
+    runNotifications();
+    return "same";
+  }catch(e){ return "error"; }
 }
 (() => {
-  const ind = document.createElement("div"); ind.id = "ptr"; ind.innerHTML = icon("refresh"); document.body.appendChild(ind);
-  const MAX = 90, GO = 64;
+  const ind = document.createElement("div"); ind.id = "ptr";
+  ind.innerHTML = `<div class="pi">${icon("refresh")}</div><span></span>`; document.body.appendChild(ind);
+  const ico = ind.querySelector(".pi"), txt = ind.querySelector("span"), main = $("#main");
+  const GO = 70, HOLD = 64, MAX = 110;
   let y0 = 0, x0 = 0, d = 0, can = false, drag = false, running = false;
-  const place = () => { ind.style.top = ($("#hdr").getBoundingClientRect().bottom + 6) + "px"; };
-  const show = (v, rot) => { ind.style.transform = `translate(-50%, ${v - 50}px) rotate(${rot}deg)`; ind.style.opacity = String(Math.min(1, v / GO)); };
+  const set = (v, anim) => {
+    main.style.transition = ind.style.transition = anim ? "transform .3s var(--ease), opacity .3s" : "none";
+    main.style.transform = v ? `translateY(${v}px)` : "";
+    ind.style.top = $("#hdr").getBoundingClientRect().bottom + "px";
+    ind.style.height = v + "px"; ind.style.opacity = String(Math.min(1, v / 40));
+  };
+  const label = (t, cls) => { txt.textContent = t; ind.dataset.s = cls || ""; };
   addEventListener("touchstart", e => {
     can = !running && e.touches.length === 1 && scrollY <= 0 && !$("#scrim").classList.contains("on") && !e.target.closest("#hdr, #nav, input");
     drag = false; d = 0; y0 = e.touches[0].clientY; x0 = e.touches[0].clientX;
@@ -692,23 +699,30 @@ async function pullRefresh(){
     const dy = e.touches[0].clientY - y0, dx = e.touches[0].clientX - x0;
     if (!drag){
       if (dy < -2 || Math.abs(dx) > Math.abs(dy)) { can = false; return; }
-      if (dy < 8) return;
-      drag = true; place(); ind.className = "on"; y0 += 8;
+      if (dy < 6) return;
+      drag = true; y0 += 6; ico.innerHTML = icon("refresh");
     }
-    d = Math.min(MAX, Math.max(0, e.touches[0].clientY - y0) * .55);
-    show(d, d / GO * 270); ind.classList.toggle("ready", d >= GO);
-    e.preventDefault();
+    d = Math.min(MAX, Math.max(0, e.touches[0].clientY - y0) * .5);
+    set(d); ico.style.transform = `rotate(${d / GO * 300}deg)`;
+    label(d >= GO ? "Suelta para actualizar" : "Desliza para actualizar", d >= GO ? "ready" : "");
+    if (e.cancelable) e.preventDefault();
   }, {passive: false});
   const end = async () => {
     if (!drag) return; drag = false; can = false;
-    if (d < GO){ ind.className = ""; ind.style.opacity = "0"; ind.style.transform = "translate(-50%, -50px)"; return; }
-    running = true; ind.className = "on spin"; ind.style.transform = `translate(-50%, ${GO - 50}px)`;
-    const t0 = Date.now();
-    await pullRefresh();
-    await new Promise(r => setTimeout(r, Math.max(0, 700 - (Date.now() - t0))));
-    ind.className = ""; ind.style.opacity = "0"; ind.style.transform = "translate(-50%, -50px)"; running = false;
+    if (d < GO){ set(0, true); return; }
+    running = true; set(HOLD, true); ico.style.transform = ""; label("Buscando novedades…", "spin");
+    const t0 = Date.now(), res = await pullRefresh();
+    await new Promise(r => setTimeout(r, Math.max(0, 900 - (Date.now() - t0))));
+    if (res === "new"){ label("Hay novedades. Cargando…", "ok"); location.reload(); return; }
+    ico.innerHTML = icon(res === "error" ? "alert" : "check");
+    label(res === "error" ? "Sin conexión. Inténtalo más tarde" : "Todo al día", res === "error" ? "err" : "ok");
+    if (res !== "error") setStatus(""); render();
+    await new Promise(r => setTimeout(r, 1300));
+    set(0, true); running = false;
   };
   addEventListener("touchend", end); addEventListener("touchcancel", end);
+  // Tras recargar por un "tirar para actualizar", confirmarlo.
+  try { if (sessionStorage.getItem("cs_pulled")){ sessionStorage.removeItem("cs_pulled"); setTimeout(() => { setStatus("Catálogo actualizado ahora"); }, 300); } } catch(e){}
 })();
 $("#btnFilter").onclick = openFilters; $("#btnSettings").onclick = openSettings;
 addEventListener("scroll", () => $("#hdr").classList.toggle("scrolled", scrollY > 4), {passive: true});
