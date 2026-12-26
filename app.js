@@ -32,7 +32,7 @@ const icon = (n, cls = "i") => `<svg class="${cls}" viewBox="0 0 24 24" aria-hid
 
 /* ===================== Configuración ===================== */
 const CC = "es", COUNTRY = ["España", 40.42, -3.70];
-const TABS = {new:["Estrenos","film"], deals:["Ofertas","tag"], watch:["Vigilo","bookmark"]};
+const TABS = {new:["Estrenos","film"], deals:["Ofertas","tag"], watch:["Guardadas","bookmark"]};
 const DEAL_TABS = {barg:"Gangas", drops:"Bajadas"};
 const CAPS = {buy:[9.99, 5.99, 3.99], rent:[3.99, 2.99, 1.99]};
 const REFRESH_EVERY = 6 * 3600e3;
@@ -46,9 +46,9 @@ if (settings.genres.some(g => /^\d+$/.test(g))) settings.genres = [];          /
 const saveSettings = () => save("cs_settings", settings);
 
 let db;                              // catálogo
-let W = Object.assign({ids:[], target:{}, seen:{}}, load("cs_watch") || {});     // lista "Vigilo" (siempre local)
+let W = Object.assign({ids:[], target:{}, seen:{}}, load("cs_watch") || {});     // lista "Guardadas" (siempre local)
 const saveW = () => save("cs_watch", W);
-let tab = "new", busy = false, view = null, period = 30, dealTab = "barg", cap = null, query = "";
+let tab = (() => { try { const t = sessionStorage.getItem("cs_tab"); sessionStorage.removeItem("cs_tab"); return t && TABS[t] ? t : "new"; } catch(e){ return "new"; } })(), busy = false, view = null, period = 30, dealTab = "barg", cap = null, query = "";
 const shown = {};
 
 function openDb(){
@@ -243,7 +243,7 @@ function sections(){
   }
   // Vigilo
   const items = W.ids.map(id => db.items[id]).filter(Boolean);
-  return [{key:"watch", style:"list", title:"Tu lista", desc:"Marca películas con «Vigilar» y pon un precio objetivo: te avisaremos aquí cuando bajen o si desaparecen de la tienda.", items, kind:"watch"}];
+  return [{key:"watch", style:"list", title:"Tu lista", desc:"Guarda películas con «Guardar» y elige un precio objetivo: te avisaremos aquí cuando bajen o si desaparecen de la tienda.", items, kind:"watch"}];
 }
 
 /* ===================== Avisos de la lista ===================== */
@@ -377,7 +377,7 @@ function render(){
   if (sec){ m.innerHTML = h + (!sec.items.length ? empty(sec.key === "search" ? "No hay ninguna película con ese nombre, director o actor en el catálogo." : "Nada por ahora.") : sec.style === "list" ? `<div class="list">${sec.items.map(row).join("")}</div>` : grid(sec.items.slice(0, shown[sec.key] || 60), sec) + (sec.items.length > (shown[sec.key] || 60) ? `<button class="more" data-more="${sec.key}">Mostrar más</button>` : "")); return; }
   if (query){
     const s = secs[0], lim = shown.search || 60;
-    h += `<p class="gridinfo">${s.items.length} resultado${s.items.length === 1 ? "" : "s"} en el catálogo vigilado.</p>`;
+    h += `<p class="gridinfo">${s.items.length} resultado${s.items.length === 1 ? "" : "s"} en el catálogo.</p>`;
     h += s.items.length ? grid(s.items.slice(0, lim), s) + (s.items.length > lim ? `<button class="more" data-more="search">Mostrar más</button>` : "") : empty("No hay ninguna película con ese nombre, director o actor en el catálogo.");
     m.innerHTML = h; return;
   }
@@ -411,7 +411,7 @@ function render(){
       h += `</section>`; continue;
     }
     h += `<section><div class="shead"><h2>${esc(s.title)}${n ? `<span class="count">${n}</span>` : ""}</h2></div><p class="sdesc">${esc(s.desc)}</p>`;
-    h += n ? `<div class="list">${s.items.map(row).join("")}</div>` : empty("Aún no vigilas ninguna película.");
+    h += n ? `<div class="list">${s.items.map(row).join("")}</div>` : empty("Aún no has guardado ninguna película.");
     h += `</section>`;
   }
   m.innerHTML = h;
@@ -505,7 +505,7 @@ function openSheet(id){
       <div><small>Compra SD</small><b>${money(i.sd)}</b></div><div class="${rent ? "hl" : ""}"><small>Alquiler</small><b>${i.rent ? money(i.rent) : "—"}</b>${d && rent ? `<s>${money(d.prev)}</s>` : ""}</div></div>
     <div class="actions">${i.url && !i.removedAt ? `<a class="btn pri" ${tvAttrs(i)}>${icon("ext")}Ver en Apple TV</a>` : ""}
       ${i.trailer ? `<button class="btn sec" id="tbtn">${icon("play")}Tráiler</button>` : ""}
-      <button class="btn sec ${on ? "on" : ""}" id="wbtn">${icon("bookmark")}${on ? "Vigilando" : "Vigilar"}</button></div>
+      <button class="btn sec ${on ? "on" : ""}" id="wbtn">${icon("bookmark")}${on ? "Guardada" : "Guardar"}</button></div>
     <div id="trailerBox"></div>
     ${on ? targetBox(i, t) : ""}
     ${i.desc ? `<p class="desc">${esc(i.desc)}</p>` : ""}${techSheet(i)}${sparkline(H(i), rent ? "alquiler" : "compra HD")}`;
@@ -583,7 +583,7 @@ function openSettings(){
       <button class="rowbtn" id="upd"><span>Actualizar ahora</span><small>${ts ? "Última: " + fmtDate(ts, {day:"numeric", month:"short", hour:"2-digit", minute:"2-digit"}) : ""}</small></button>
       <p class="foot">${SERVER ? `Preparado por el servidor: ${Object.keys(db.items).length.toLocaleString("es-ES")} películas con historial desde el ${fmtDate(db.firstRefresh)}.`
         : `La app consulta la tienda de Apple directamente y guarda el historial en este dispositivo (${Object.keys(db.items).length.toLocaleString("es-ES")} películas desde el ${fmtDate(db.firstRefresh)}).`}
-      Tu lista de «Vigilo» se guarda en este dispositivo.</p></div>
+      Tus películas guardadas se quedan en este dispositivo.</p></div>
     ${SERVER ? "" : `<button class="danger" id="wipe">Borrar historial guardado</button>`}</div>`;
   $("#seg").onclick = e => { const b = e.target.closest("[data-th]"); if (!b) return; settings.theme = b.dataset.th; saveSettings(); render(); openSettings(); };
   $("#toggles").onclick = e => {
@@ -658,6 +658,58 @@ $("#sheet").onclick = e => {
 })();
 $("#scrim").onclick = hideSheet;
 addEventListener("keydown", e => { if (e.key === "Escape") hideSheet(); });
+// Tirar hacia abajo para buscar novedades (en cualquier pestaña), como en las apps de iOS.
+async function pullRefresh(){
+  if (!SERVER){ await refresh(true); return; }
+  // Con servidor: se mira la fecha de data.js sin descargarlo; si es más nuevo, se recarga la app.
+  try{
+    const r = await fetch("data.js?t=" + Date.now(), {method: "HEAD", cache: "no-store"});
+    const lm = Date.parse(r.headers.get("last-modified") || "");
+    // (Pages publica unos minutos después de que el servidor prepare los datos: margen de 15 min)
+    if (r.ok && lm && lm > (db.updated || 0) + 15 * 60e3){
+      setStatus("Descargando novedades…"); render();
+      await fetch("data.js", {cache: "reload"});
+      try { sessionStorage.setItem("cs_tab", tab); } catch(e){}
+      location.reload(); return new Promise(() => {});
+    }
+    setStatus("Todo al día · comprobado ahora");
+    setTimeout(() => { if (statusMsg.t.startsWith("Todo al día")){ setStatus(""); render(); } }, 4000);
+  }catch(e){ setStatus("Sin conexión. Mostrando lo último guardado.", true); }
+  render(); runNotifications();
+}
+(() => {
+  const ind = document.createElement("div"); ind.id = "ptr"; ind.innerHTML = icon("refresh"); document.body.appendChild(ind);
+  const MAX = 90, GO = 64;
+  let y0 = 0, x0 = 0, d = 0, can = false, drag = false, running = false;
+  const place = () => { ind.style.top = ($("#hdr").getBoundingClientRect().bottom + 6) + "px"; };
+  const show = (v, rot) => { ind.style.transform = `translate(-50%, ${v - 50}px) rotate(${rot}deg)`; ind.style.opacity = String(Math.min(1, v / GO)); };
+  addEventListener("touchstart", e => {
+    can = !running && e.touches.length === 1 && scrollY <= 0 && !$("#scrim").classList.contains("on") && !e.target.closest("#hdr, #nav, input");
+    drag = false; d = 0; y0 = e.touches[0].clientY; x0 = e.touches[0].clientX;
+  }, {passive: true});
+  addEventListener("touchmove", e => {
+    if (!can) return;
+    const dy = e.touches[0].clientY - y0, dx = e.touches[0].clientX - x0;
+    if (!drag){
+      if (dy < -2 || Math.abs(dx) > Math.abs(dy)) { can = false; return; }
+      if (dy < 8) return;
+      drag = true; place(); ind.className = "on"; y0 += 8;
+    }
+    d = Math.min(MAX, Math.max(0, e.touches[0].clientY - y0) * .55);
+    show(d, d / GO * 270); ind.classList.toggle("ready", d >= GO);
+    e.preventDefault();
+  }, {passive: false});
+  const end = async () => {
+    if (!drag) return; drag = false; can = false;
+    if (d < GO){ ind.className = ""; ind.style.opacity = "0"; ind.style.transform = "translate(-50%, -50px)"; return; }
+    running = true; ind.className = "on spin"; ind.style.transform = `translate(-50%, ${GO - 50}px)`;
+    const t0 = Date.now();
+    await pullRefresh();
+    await new Promise(r => setTimeout(r, Math.max(0, 700 - (Date.now() - t0))));
+    ind.className = ""; ind.style.opacity = "0"; ind.style.transform = "translate(-50%, -50px)"; running = false;
+  };
+  addEventListener("touchend", end); addEventListener("touchcancel", end);
+})();
 $("#btnFilter").onclick = openFilters; $("#btnSettings").onclick = openSettings;
 addEventListener("scroll", () => $("#hdr").classList.toggle("scrolled", scrollY > 4), {passive: true});
 let rz; addEventListener("resize", () => { clearTimeout(rz); rz = setTimeout(render, 150); });
