@@ -309,3 +309,13 @@ header{padding:calc(var(--safe-t) + 8px) var(--pad) 10px}
 .tchips button{height:32px;padding:0 12px;border-radius:999px;border:.5px solid var(--line);background:var(--bg);font-size:14px;font-weight:500}
 .tchips button.on{background:var(--tx);color:var(--bg);border-color:var(--tx)}
 .tchips input{width:90px;height:32px;border-radius:999px;border:.5px solid var(--acc);background:var(--bg);color:var(--tx);font:inherit;font-size:14px;text-align:center}
+
+/* ================= Tirar para actualizar ================= */
+#ptr{position:fixed;left:50%;top:100px;z-index:35;width:36px;height:36px;border-radius:18px;display:grid;place-items:center;background:var(--bg);color:var(--tx2);
+  box-shadow:0 2px 10px rgba(0,0,0,.16);opacity:0;transform:translate(-50%,-50px);pointer-events:none;transition:opacity .25s,transform .3s var(--ease)}
+#ptr svg{width:20px;height:20px}
+#ptr.on{transition:none}
+#ptr.ready{color:var(--acc)}
+#ptr.spin{transition:transform .25s var(--ease);color:var(--acc)}
+#ptr.spin svg{animation:spin .8s linear infinite}
+[data-theme="dark"] #ptr{background:var(--bg3)}
