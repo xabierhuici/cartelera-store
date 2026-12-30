@@ -12,6 +12,8 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import zlib from "node:zlib";
+import { Readable } from "node:stream";
+import { StringDecoder } from "node:string_decoder";
 
 const DAY = 864e5;
 const INDEX = "https://tv.apple.com/sitemaps_tv_index_movie_1.xml";
@@ -49,6 +51,31 @@ export async function descubrir(db, { UA, dataDir, minutos = 14, log = console.l
     return null;
   }
 
+  // Lee un mapa del sitio comprimido poco a poco (algunos ocupan cientos de MB descomprimidos)
+  // y apunta las fichas españolas que aún no conocemos. Devuelve cuántas eran nuevas, o null si falló.
+  const RE = /https:\/\/tv\.apple\.com\/es\/movie\/([^/"<\s]+)\/(umc\.cmc\.[a-z0-9]+)/g;
+  async function scanSitemap(url) {
+    for (let k = 0; k < 2; k++) {
+      const ctl = new AbortController(), to = setTimeout(() => ctl.abort(), 180000);
+      try {
+        const r = await fetch(url, { headers: H, signal: ctl.signal });
+        if (r.status === 404 || r.status === 410) return 0;
+        if (!r.ok) { await new Promise(s => setTimeout(s, 3000 * (k + 1))); continue; }
+        let src = Readable.fromWeb(r.body);
+        if (/\.gz($|\?)/.test(url)) src = src.pipe(zlib.createGunzip());
+        const dec = new StringDecoder("utf8"); let carry = "", n = 0;
+        for await (const chunk of src) {
+          const text = carry + dec.write(chunk);
+          for (const m of text.matchAll(RE)) if (!st.m[m[2]]) { st.m[m[2]] = [m[1], 0, 0]; n++; }
+          carry = text.slice(-400);
+        }
+        return n;
+      } catch { await new Promise(s => setTimeout(s, 2000 * (k + 1))); }
+      finally { clearTimeout(to); }
+    }
+    return null;
+  }
+
   // 1) Mapas del sitio: una vuelta completa cada 3 días, retomando donde se quedó la pasada anterior.
   if (!st.pass || (st.pass.done && Date.now() - st.pass.at > 3 * DAY)) {
     const idx = await get(INDEX);
@@ -59,14 +86,8 @@ export async function descubrir(db, { UA, dataDir, minutos = 14, log = console.l
   if (st.pass && !st.pass.done) {
     const P = st.pass;
     while (P.next < P.files.length && Date.now() < mapsUntil) {
-      const chunk = P.files.slice(P.next, P.next + 8);
-      const bufs = await Promise.all(chunk.map(u => get(u, { binary: true })));
-      for (const b of bufs) {
-        if (!b || !b.length) continue;
-        let xml; try { xml = zlib.gunzipSync(b).toString("utf8"); } catch { xml = b.toString("utf8"); }
-        for (const m of xml.matchAll(/https:\/\/tv\.apple\.com\/es\/movie\/([^/"<\s]+)\/(umc\.cmc\.[a-z0-9]+)/g))
-          if (!st.m[m[2]]) { st.m[m[2]] = [m[1], 0, 0]; nuevas++; }
-      }
+      const chunk = P.files.slice(P.next, P.next + 4);
+      for (const n of await Promise.all(chunk.map(scanSitemap))) if (n) nuevas += n;
       P.next += chunk.length;
     }
     if (P.next >= P.files.length) { P.done = true; P.at = Date.now(); st.complete = true; }
