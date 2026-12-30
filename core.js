@@ -7,7 +7,7 @@
   "use strict";
   const DAY = 864e5;
   const MISSING_TO_REMOVE = 2;      // comprobaciones seguidas sin aparecer para darla por retirada
-  const MAX_ITEMS = 8000;
+  const MAX_ITEMS = 150000;     // el catálogo completo de la tienda española ronda las decenas de miles
 
   // Todos los géneros de películas de la tienda (un ranking de ~100 títulos por género).
   const GENRE_IDS = [4401, 4402, 4403, 4404, 4405, 4406, 4407, 4408, 4409, 4410, 4411, 4412, 4413, 4414, 4415,
@@ -31,7 +31,24 @@
   /* ------------------------------------------------------------------
      Catálogo: rankings + consulta de precios de todo lo que seguimos
      ------------------------------------------------------------------ */
-  async function updateCatalog(db, { cc = "es", http, onProgress = () => {} }) {
+  // Copia los datos de una respuesta de "lookup" de iTunes a una película.
+  function applyLookup(it, r, now) {
+    it.name = r.trackName; it.director = r.artistName;
+    it.img = (r.artworkUrl100 || "").replace(/\/\d+x\d+bb\.(jpg|png)$/, "/400x600bb.jpg");
+    it.url = r.trackViewUrl; it.trailer = r.previewUrl || null;
+    it.release = r.releaseDate ? Date.parse(r.releaseDate) : null;
+    it.genre = r.primaryGenreName || it.genre; it.rating = r.contentAdvisoryRating || null;
+    it.mins = r.trackTimeMillis ? Math.round(r.trackTimeMillis / 60000) : null;
+    it.desc = (r.longDescription || r.shortDescription || "").slice(0, 900);
+    it.extras = !!r.hasITunesExtras;
+    it.sd = r.trackPrice ?? null; it.hd = r.trackHdPrice ?? r.trackPrice ?? null;
+    it.rent = r.trackHdRentalPrice ?? r.trackRentalPrice ?? null;
+    it.ph = pushHist(it.ph, now, it.hd); it.rph = pushHist(it.rph, now, it.rent);
+    it.lastSeen = now; it.missing = 0;
+    return it;
+  }
+
+  async function updateCatalog(db, { cc = "es", http, onProgress = () => {}, lookupPool = 4, lookupGap = 0 }) {
     db.items = db.items || {}; db.watch = db.watch || []; db.checks = db.checks || [];
     const urls = [null, ...GENRE_IDS].map(g => `https://itunes.apple.com/${cc}/rss/topmovies/limit=200${g ? "/genre=" + g : ""}/json`);
     const chartIds = new Set();
@@ -46,7 +63,11 @@
     const isFirst = !db.firstRefresh;
     const ids = [...new Set([...chartIds, ...Object.keys(db.items), ...(db.watch || [])])], batches = [];
     for (let k = 0; k < ids.length; k += 150) batches.push(ids.slice(k, k + 150));
-    const results = await pool(batches.map(b => () => http.json(`https://itunes.apple.com/lookup?country=${cc}&id=${b.join(",")}`)), 4,
+    const results = await pool(batches.map(b => async () => {
+      const r = await http.json(`https://itunes.apple.com/lookup?country=${cc}&id=${b.join(",")}`);
+      if (lookupGap) await sleep(lookupGap);
+      return r;
+    }), lookupPool,
       (d, t) => onProgress(.4 + .58 * d / t));
 
     const now = Date.now(); let checked = 0;
@@ -59,19 +80,8 @@
         const it = db.items[id] || (db.items[id] = { id });
         // "firstSeen": cuándo apareció en la tienda (0 = ya estaba la primera vez que miramos)
         if (it.firstSeen === undefined) it.firstSeen = isFirst ? 0 : now;
-        it.name = r.trackName; it.director = r.artistName;
-        it.img = (r.artworkUrl100 || "").replace(/\/\d+x\d+bb\.(jpg|png)$/, "/400x600bb.jpg");
-        it.url = r.trackViewUrl; it.trailer = r.previewUrl || null;
-        it.release = r.releaseDate ? Date.parse(r.releaseDate) : null;
-        it.genre = r.primaryGenreName || it.genre; it.rating = r.contentAdvisoryRating || null;
-        it.mins = r.trackTimeMillis ? Math.round(r.trackTimeMillis / 60000) : null;
-        it.desc = (r.longDescription || r.shortDescription || "").slice(0, 900);
-        it.extras = !!r.hasITunesExtras;
-        it.sd = r.trackPrice ?? null; it.hd = r.trackHdPrice ?? r.trackPrice ?? null;
-        it.rent = r.trackHdRentalPrice ?? r.trackRentalPrice ?? null;
         if (r.currency) db.currency = r.currency;
-        it.ph = pushHist(it.ph, now, it.hd); it.rph = pushHist(it.rph, now, it.rent);
-        it.lastSeen = now; it.missing = 0;
+        applyLookup(it, r, now);
         if (it.removedAt) { it.backAt = now; delete it.removedAt; }
       }
       for (const id of batches[bi]) {
@@ -247,5 +257,5 @@
     return "t:" + norm(cleanTitle(i.name).replace(/\b(extended|extendida|edition|edicion|version|doblada|subtitulada|4k|remastered|remasterizada)\b/gi, "")) + "|" + y;
   }
 
-  G.CSCore = { DAY, GENRE_IDS, updateCatalog, enrichItem, parseAppleTV, findWikidata, dedupeKey, norm, cleanTitle, pushHist, pool, sleep, ENRICH_VERSION: 4 };
+  G.CSCore = { DAY, GENRE_IDS, updateCatalog, applyLookup, enrichItem, parseAppleTV, findWikidata, dedupeKey, norm, cleanTitle, pushHist, pool, sleep, ENRICH_VERSION: 4 };
 })(typeof window !== "undefined" ? window : globalThis);
