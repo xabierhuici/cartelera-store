@@ -117,6 +117,46 @@ async function getJSON(url){
 }
 const http = {json: getJSON};          // sin "text": el navegador no puede leer las fichas de Apple TV
 
+/* ===================== Todo el catálogo (buscador) ===================== */
+// data.js solo trae lo destacado. El resto de la tienda está en data/indice.js (título, año y precio de
+// cada película), que se carga al buscar; las fichas que hagan falta se piden en el momento a Apple.
+let INDEX = null, indexP = null, searching = false, remoteQ = "";
+function loadIndex(){
+  if (INDEX) return Promise.resolve(INDEX);
+  if (!SERVER) return Promise.resolve(null);
+  return indexP || (indexP = new Promise(res => {
+    const sc = document.createElement("script");
+    sc.src = "data/indice.js?v=" + (db.updated || "");
+    sc.onload = () => { INDEX = ((window.CS_INDEX && window.CS_INDEX.rows) || []).map(r => ({id: r[0], n: C.norm(r[1]), y: r[2]})); window.CS_INDEX = null; res(INDEX); };
+    sc.onerror = () => { indexP = null; res(null); };
+    document.head.appendChild(sc);
+  }));
+}
+async function fetchItems(ids){
+  ids = ids.filter(id => !db.items[id] || !db.items[id].name);
+  for (let k = 0; k < ids.length; k += 150){
+    const j = await getJSON(`https://itunes.apple.com/lookup?country=${CC}&id=${ids.slice(k, k + 150).join(",")}`);
+    for (const r of (j && j.results) || []){
+      if (r.kind !== "feature-movie") continue;
+      const id = String(r.trackId), it = db.items[id] || (db.items[id] = {id, firstSeen: 0});
+      C.applyLookup(it, r, Date.now());
+    }
+  }
+}
+async function searchRemote(q){
+  if (!SERVER || q.length < 2){ searching = false; return; }
+  remoteQ = q; searching = true; render();
+  const idx = await loadIndex();
+  if (remoteQ !== q) return;
+  if (idx){
+    const nq = C.norm(q);
+    const hits = idx.filter(r => r.n.includes(nq) && !(db.items[r.id] && db.items[r.id].name))
+      .sort((a, b) => (b.n.startsWith(nq) - a.n.startsWith(nq)) || (b.y - a.y)).slice(0, 90).map(r => r.id);
+    if (hits.length) await fetchItems(hits);
+  }
+  if (remoteQ === q){ searching = false; render(); }
+}
+
 /* ===================== Actualización (sin servidor) ===================== */
 async function refresh(force){
   if (SERVER){ if (force) location.reload(); return; }
@@ -377,8 +417,8 @@ function render(){
   if (sec){ m.innerHTML = h + (!sec.items.length ? empty(sec.key === "search" ? "No hay ninguna película con ese nombre, director o actor en el catálogo." : "Nada por ahora.") : sec.style === "list" ? `<div class="list">${sec.items.map(row).join("")}</div>` : grid(sec.items.slice(0, shown[sec.key] || 60), sec) + (sec.items.length > (shown[sec.key] || 60) ? `<button class="more" data-more="${sec.key}">Mostrar más</button>` : "")); return; }
   if (query){
     const s = secs[0], lim = shown.search || 60;
-    h += `<p class="gridinfo">${s.items.length} resultado${s.items.length === 1 ? "" : "s"} en el catálogo.</p>`;
-    h += s.items.length ? grid(s.items.slice(0, lim), s) + (s.items.length > lim ? `<button class="more" data-more="search">Mostrar más</button>` : "") : empty("No hay ninguna película con ese nombre, director o actor en el catálogo.");
+    h += `<p class="gridinfo">${s.items.length} resultado${s.items.length === 1 ? "" : "s"}${searching ? " · buscando en toda la tienda…" : " en toda la tienda."}</p>`;
+    h += s.items.length ? grid(s.items.slice(0, lim), s) + (s.items.length > lim ? `<button class="more" data-more="search">Mostrar más</button>` : "") : empty(searching ? "Buscando en toda la tienda…" : "No hay ninguna película con ese nombre, director o actor en la tienda.");
     m.innerHTML = h; return;
   }
   if (tab === "deals"){
@@ -581,7 +621,7 @@ function openSettings(){
       <p class="foot">En automático, clara de día y oscura de noche: hoy amanece a las ${t(p.rise)} y anochece a las ${t(p.set)}.</p></div>
     <div class="group"><small>Catálogo</small>
       <button class="rowbtn" id="upd"><span>Actualizar ahora</span><small>${ts ? "Última: " + fmtDate(ts, {day:"numeric", month:"short", hour:"2-digit", minute:"2-digit"}) : ""}</small></button>
-      <p class="foot">Versión 13 · ${SERVER ? `Preparado por el servidor: ${Object.keys(db.items).length.toLocaleString("es-ES")} películas con historial desde el ${fmtDate(db.firstRefresh)}.`
+      <p class="foot">Versión 14 · ${SERVER ? `Preparado por el servidor: ${(db.total || Object.keys(db.items).length).toLocaleString("es-ES")} películas con historial desde el ${fmtDate(db.firstRefresh)}.`
         : `La app consulta la tienda de Apple directamente y guarda el historial en este dispositivo (${Object.keys(db.items).length.toLocaleString("es-ES")} películas desde el ${fmtDate(db.firstRefresh)}).`}
       Tus películas guardadas se quedan en este dispositivo.</p></div>
     ${SERVER ? "" : `<button class="danger" id="wipe">Borrar historial guardado</button>`}</div>`;
@@ -618,7 +658,7 @@ $("#main").onclick = e => {
 };
 function closeSearch(){ query = ""; $("#search").value = ""; $("#searchbar").classList.remove("on"); }
 $("#btnSearch").onclick = () => { const sb = $("#searchbar"); if (sb.classList.toggle("on")) $("#search").focus(); else { closeSearch(); render(); } };
-let st; $("#search").oninput = e => { clearTimeout(st); st = setTimeout(() => { query = e.target.value.trim(); shown.search = 60; render(); }, 200); };
+let st; $("#search").oninput = e => { clearTimeout(st); st = setTimeout(() => { query = e.target.value.trim(); shown.search = 60; render(); searchRemote(query); }, 250); };
 $("#searchCancel").onclick = () => { closeSearch(); render(); };
 $("#sheet").onclick = e => {
   if (e.target.closest("[data-close]")) return hideSheet();
@@ -731,6 +771,8 @@ document.addEventListener("visibilitychange", () => { if (!document.hidden){ app
 setInterval(applyTheme, 60e3);
 
 openDb(); setStatus(""); render();
+// Películas guardadas que no vienen en data.js (no están destacadas): se piden a Apple al abrir.
+if (SERVER){ const miss = W.ids.filter(id => !db.items[id]); if (miss.length) fetchItems(miss).then(() => { render(); runNotifications(); }); }
 const SCHEMA = 2;                       // si el historial guardado es de una versión anterior, se actualiza ya (tráileres, géneros…)
 refresh(!SERVER && db.lastRefresh && db.schema !== SCHEMA).then(() => { if (!SERVER && db.lastRefresh && db.schema !== SCHEMA){ db.schema = SCHEMA; saveDb(); } });
 runNotifications();
