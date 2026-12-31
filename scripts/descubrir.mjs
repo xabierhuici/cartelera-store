@@ -24,6 +24,9 @@ export async function descubrir(db, { UA, dataDir, minutos = 14, log = console.l
   let st = {};
   try { st = JSON.parse(await fs.readFile(file, "utf8")); } catch {}
   st.m = st.m || {};
+  // Las fichas encontradas en la primera vuelta completa ya estaban en la tienda: no son estrenos.
+  // (v[3] = 1 las marca así; las que aparezcan después sí cuentan como llegadas nuevas.)
+  if (!st.v2) { for (const v of Object.values(st.m)) v[3] = 1; st.v2 = true; }
   const H = { "User-Agent": UA, "Accept-Language": "es-ES,es;q=0.9" };
   const t0 = Date.now(), until = t0 + minutos * 60e3;
 
@@ -66,7 +69,7 @@ export async function descubrir(db, { UA, dataDir, minutos = 14, log = console.l
         const dec = new StringDecoder("utf8"); let carry = "", n = 0;
         for await (const chunk of src) {
           const text = carry + dec.write(chunk);
-          for (const m of text.matchAll(RE)) if (!st.m[m[2]]) { st.m[m[2]] = [m[1], 0, 0]; n++; }
+          for (const m of text.matchAll(RE)) if (!st.m[m[2]]) { st.m[m[2]] = st.complete ? [m[1], 0, 0] : [m[1], 0, 0, 1]; n++; }
           carry = text.slice(-400);
         }
         return n;
@@ -119,7 +122,7 @@ export async function descubrir(db, { UA, dataDir, minutos = 14, log = console.l
     if (!(v[1] > 0)) continue;
     const id = String(v[1]);
     if (db.items[id]) continue;
-    db.items[id] = { id, tv: `https://tv.apple.com/es/movie/${v[0]}/${umc}`, ...(st.complete ? {} : { firstSeen: 0 }) };
+    db.items[id] = { id, tv: `https://tv.apple.com/es/movie/${v[0]}/${umc}`, ...(v[3] ? { firstSeen: 0 } : {}) };
     added++;
   }
   if (added) log(`Añadidas ${added} películas descubiertas al catálogo.`);
