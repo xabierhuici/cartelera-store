@@ -252,7 +252,10 @@ function sections(){
   if (tab === "new"){
     const byArr = l => l.map(i => [i, arrival(i)]).filter(x => x[1]).sort((a, b) => b[1] - a[1]);
     const arrived = byArr(list);
-    let latest = arrived.filter(x => now - x[1] < 3 * DAY).map(x => x[0]), latestTitle = "Recién llegadas";
+    // Destacados: de lo llegado esta semana, las 9 más populares (puesto en el ranking general de Apple).
+    const pop = i => i.rank && now - (i.rankAt || 0) < 2 * DAY ? i.rank : i.inChart && now - i.inChart < 2 * DAY ? 200 : 1000;
+    const weekAll = arrived.filter(x => now - x[1] < 7 * DAY);
+    let latest = weekAll.slice().sort((a, b) => pop(a[0]) - pop(b[0]) || b[1] - a[1]).slice(0, 9).map(x => x[0]), latestTitle = "Estrenos destacados";
     if (!latest.length){ latest = arrived.slice(0, 5).map(x => x[0]); latestTitle = "Últimos estrenos"; }
     const all = arrived.filter(x => now - x[1] < period * DAY).map(x => x[0]);
     const month = arrived.filter(x => now - x[1] < 30 * DAY).map(x => x[0]);
@@ -260,7 +263,7 @@ function sections(){
       ? base.filter(i => i.rent == null && i.hd != null && i.release && i.release <= now && now - i.release < 400 * DAY).sort((a, b) => b.release - a.release)
       : list.filter(i => i.release && i.release > now).sort((a, b) => a.release - b.release);
     return [
-      {key:"week", style:"carousel", title: latestTitle, items: latest, fallback: latestTitle !== "Recién llegadas"},
+      {key:"week", style:"carousel", title: latestTitle, items: latest, total: weekAll.length, fallback: latestTitle !== "Estrenos destacados"},
       {key:"recent", style:"row", title:"Estrenos del mes", desc:"Todo lo que ha llegado a la tienda en los últimos 30 días, de lo más nuevo a lo más antiguo.", items: month},
       {key:"all", style:"hidden", title:"Todos los estrenos", items: all},
       rent ? {key:"soon", style:"row", title:"Aún sin alquiler", desc:"Solo se pueden comprar por ahora; suelen pasar a alquiler unas semanas después.", items: soon, tag: () => ["Solo compra"], buyPrice:true}
@@ -441,7 +444,7 @@ function render(){
       if (n){
         const items = s.items.slice(0, 30); pre = items;
         h += `<div class="carousel ${n > 1 ? "multi" : ""}" id="car">${items.map(i => hero(i, s.title)).join("")}</div>
-          <div class="cbar"><div class="dots" id="dots">${n > 1 ? items.map((_, k) => `<i class="${k ? "" : "on"}"></i>`).join("") : ""}</div><span class="cnt">${s.fallback ? "Sin novedades en los últimos 3 días" : `${n} ${n === 1 ? "estreno" : "estrenos"} en los últimos 3 días`}</span></div>`;
+          <div class="cbar"><div class="dots" id="dots">${n > 1 ? items.map((_, k) => `<i class="${k ? "" : "on"}"></i>`).join("") : ""}</div><span class="cnt">${s.fallback ? "Sin estrenos esta semana" : s.total > n ? `Top ${n} de ${s.total} estrenos de la semana` : `${n} ${n === 1 ? "estreno" : "estrenos"} esta semana`}</span></div>`;
       } else h += `<div class="shead" style="margin-top:20px"><h2>${esc(s.title)}</h2></div>` + empty("No hay estrenos recientes con estos filtros.");
       h += `</section>`; continue;
     }
@@ -621,7 +624,7 @@ function openSettings(){
       <p class="foot">En automático, clara de día y oscura de noche: hoy amanece a las ${t(p.rise)} y anochece a las ${t(p.set)}.</p></div>
     <div class="group"><small>Catálogo</small>
       <button class="rowbtn" id="upd"><span>Actualizar ahora</span><small>${ts ? "Última: " + fmtDate(ts, {day:"numeric", month:"short", hour:"2-digit", minute:"2-digit"}) : ""}</small></button>
-      <p class="foot">Versión 14 · ${SERVER ? `Preparado por el servidor: ${(db.total || Object.keys(db.items).length).toLocaleString("es-ES")} películas con historial desde el ${fmtDate(db.firstRefresh)}.`
+      <p class="foot">Versión 15 · ${SERVER ? `Preparado por el servidor: ${(db.total || Object.keys(db.items).length).toLocaleString("es-ES")} películas con historial desde el ${fmtDate(db.firstRefresh)}.`
         : `La app consulta la tienda de Apple directamente y guarda el historial en este dispositivo (${Object.keys(db.items).length.toLocaleString("es-ES")} películas desde el ${fmtDate(db.firstRefresh)}).`}
       Tus películas guardadas se quedan en este dispositivo.</p></div>
     ${SERVER ? "" : `<button class="danger" id="wipe">Borrar historial guardado</button>`}</div>`;
