@@ -59,6 +59,8 @@
       for (const e of [].concat(f.feed.entry || [])) { const id = e.id?.attributes?.["im:id"]; if (id) chartIds.add(id); }
     }
     if (!feedsOk) throw new Error("No hay conexión con la tienda de Apple");
+    // Puesto en el ranking general (el primero, sin género): sirve para saber qué es lo más popular.
+    const topIds = feeds[0] && feeds[0].feed ? [].concat(feeds[0].feed.entry || []).map(e => e.id?.attributes?.["im:id"]).filter(Boolean) : [];
 
     const isFirst = !db.firstRefresh;
     const ids = [...new Set([...chartIds, ...Object.keys(db.items), ...(db.watch || [])])], batches = [];
@@ -92,6 +94,7 @@
       }
     });
     for (const id of chartIds) if (db.items[id]) db.items[id].inChart = now;
+    topIds.forEach((id, k) => { const it = db.items[id]; if (it) { it.rank = k + 1; it.rankAt = now; } });
 
     // limpieza
     const watch = new Set(db.watch || []);
