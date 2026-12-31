@@ -69,6 +69,13 @@ try { db = JSON.parse(await fs.readFile(file, "utf8")); } catch { console.log("S
 const t0 = Date.now();
 const bar = p => process.stdout.write(`\rCatálogo ${Math.round(p * 100)}%   `);
 db.items = db.items || {};
+// Arreglo de una vez: las películas descubiertas tras la primera vuelta se marcaron como recién llegadas
+// (desde el 30 de diciembre). Las que no salen en los rankings ya estaban en la tienda.
+if (!db.fixDiscover1) {
+  const since = Date.parse("2026-12-30T08:50:00Z"); let n = 0;
+  for (const i of Object.values(db.items)) if (i.firstSeen > since && !i.inChart) { i.firstSeen = 0; n++; }
+  db.fixDiscover1 = true; console.log(`Corregidas ${n} películas marcadas como estreno por error.`);
+}
 const disc = await descubrir(db, { UA, dataDir, minutos: DISCOVER_MIN });
 // Muchas consultas de precios: de 3 en 3 y con una pequeña pausa, para no saturar a Apple.
 const st = await updateCatalog(db, { cc: CC, http, onProgress: bar, lookupPool: 3, lookupGap: 300 });
